@@ -73,7 +73,8 @@ export function createSettingsModal({ onConfigChanged, showToast }) {
             { id: 'downloads', label: 'Downloads' },
             { id: 'bandwidth', label: 'Bandwidth' },
             { id: 'queue', label: 'Queue' },
-            { id: 'network', label: 'Network' },
+            { id: 'network', label: 'Network & Security' },
+            { id: 'proxy', label: 'Proxy' },
             { id: 'plugins', label: 'Plugins' },
             { id: 'label', label: 'Label', plugin: 'Label' },
             { id: 'extractor', label: 'Extractor', plugin: 'Extractor' },
@@ -237,8 +238,11 @@ export function createSettingsModal({ onConfigChanged, showToast }) {
 
         if (activeSection === 'network') {
             const ports = Array.isArray(c.listen_ports) ? c.listen_ports : [6881, 6881];
+            const encIn = c.enc_in_policy ?? 1;
+            const encOut = c.enc_out_policy ?? 1;
+            const encLvl = c.enc_level ?? 2;
             return `
-                <h4 class="settings-title">Network</h4>
+                <h4 class="settings-title">Network &amp; Security</h4>
                 <form id="core-settings-form" class="options-form">
                     <div class="form-grid-2">
                         <div>
@@ -249,7 +253,45 @@ export function createSettingsModal({ onConfigChanged, showToast }) {
                             <label class="field-label">Incoming Port To</label>
                             <input name="listen_port_to" data-skip="1" type="number" class="input" value="${ports[1] ?? 6881}" />
                         </div>
+                        <div>
+                            <label class="field-label">Listen Interface (IP or interface name, blank = all)</label>
+                            <input name="listen_interface" type="text" class="input mono" value="${escapeHtml(c.listen_interface || '')}" placeholder="0.0.0.0 or wg0" />
+                        </div>
+                        <div>
+                            <label class="field-label">Outgoing Interface (blank = default route)</label>
+                            <input name="outgoing_interface" type="text" class="input mono" value="${escapeHtml(c.outgoing_interface || '')}" placeholder="wg0 / tun0" />
+                        </div>
                     </div>
+
+                    <div class="panel-divider"></div>
+                    <h5 class="settings-subtitle">Peer Encryption</h5>
+                    <div class="form-grid-3">
+                        <div>
+                            <label class="field-label">Incoming Policy</label>
+                            <select name="enc_in_policy" data-type="int" class="select select-full">
+                                <option value="0" ${encIn === 0 ? 'selected' : ''}>Forced</option>
+                                <option value="1" ${encIn === 1 ? 'selected' : ''}>Enabled</option>
+                                <option value="2" ${encIn === 2 ? 'selected' : ''}>Disabled</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="field-label">Outgoing Policy</label>
+                            <select name="enc_out_policy" data-type="int" class="select select-full">
+                                <option value="0" ${encOut === 0 ? 'selected' : ''}>Forced</option>
+                                <option value="1" ${encOut === 1 ? 'selected' : ''}>Enabled</option>
+                                <option value="2" ${encOut === 2 ? 'selected' : ''}>Disabled</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="field-label">Encryption Level</label>
+                            <select name="enc_level" data-type="int" class="select select-full">
+                                <option value="0" ${encLvl === 0 ? 'selected' : ''}>Handshake</option>
+                                <option value="1" ${encLvl === 1 ? 'selected' : ''}>Full Stream</option>
+                                <option value="2" ${encLvl === 2 ? 'selected' : ''}>Either</option>
+                            </select>
+                        </div>
+                    </div>
+
                     <div class="checkbox-grid">
                         <label class="inline-check"><input type="checkbox" name="random_port" ${c.random_port ? 'checked' : ''} /><span>Use random ports</span></label>
                         <label class="inline-check"><input type="checkbox" name="dht" ${c.dht ? 'checked' : ''} /><span>DHT</span></label>
@@ -257,8 +299,59 @@ export function createSettingsModal({ onConfigChanged, showToast }) {
                         <label class="inline-check"><input type="checkbox" name="natpmp" ${c.natpmp ? 'checked' : ''} /><span>NAT-PMP</span></label>
                         <label class="inline-check"><input type="checkbox" name="utpex" ${c.utpex ? 'checked' : ''} /><span>Peer Exchange (PeX)</span></label>
                         <label class="inline-check"><input type="checkbox" name="lsd" ${c.lsd ? 'checked' : ''} /><span>Local Peer Discovery (LSD)</span></label>
+                        <label class="inline-check"><input type="checkbox" name="ssl_torrents" ${c.ssl_torrents ? 'checked' : ''} /><span>SSL Torrents</span></label>
+                        <label class="inline-check"><input type="checkbox" name="allow_remote" ${c.allow_remote ? 'checked' : ''} /><span>Allow Remote RPC (thin clients)</span></label>
                     </div>
-                    <div class="form-actions"><button type="submit" class="btn btn-primary btn-sm">Save Network</button></div>
+                    <div class="form-actions"><button type="submit" class="btn btn-primary btn-sm">Save Network &amp; Security</button></div>
+                </form>
+            `;
+        }
+
+        if (activeSection === 'proxy') {
+            const p = c.proxy || {};
+            const pType = Number(p.type ?? 0);
+            return `
+                <h4 class="settings-title">Proxy Setup</h4>
+                <p class="muted text-xs" style="margin:0 0 12px">Configure how Deluge routes peer, tracker, and DNS traffic through a proxy.</p>
+                <form id="proxy-settings-form" class="options-form">
+                    <div class="form-grid-2">
+                        <div>
+                            <label class="field-label" for="px-type">Proxy Type</label>
+                            <select id="px-type" class="select select-full">
+                                <option value="0" ${pType === 0 ? 'selected' : ''}>None</option>
+                                <option value="1" ${pType === 1 ? 'selected' : ''}>SOCKS4</option>
+                                <option value="2" ${pType === 2 ? 'selected' : ''}>SOCKS5</option>
+                                <option value="3" ${pType === 3 ? 'selected' : ''}>SOCKS5 with Auth</option>
+                                <option value="4" ${pType === 4 ? 'selected' : ''}>HTTP</option>
+                                <option value="5" ${pType === 5 ? 'selected' : ''}>HTTP with Auth</option>
+                                <option value="6" ${pType === 6 ? 'selected' : ''}>I2P</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="field-label" for="px-port">Port</label>
+                            <input id="px-port" type="number" min="0" max="65535" class="input" value="${p.port ?? 8080}" />
+                        </div>
+                        <div>
+                            <label class="field-label" for="px-host">Hostname / IP</label>
+                            <input id="px-host" type="text" class="input mono" value="${escapeHtml(p.hostname || '')}" placeholder="proxy.example.com" />
+                        </div>
+                        <div>
+                            <label class="field-label" for="px-user">Username</label>
+                            <input id="px-user" type="text" class="input" value="${escapeHtml(p.username || '')}" autocomplete="off" />
+                        </div>
+                    </div>
+                    <div class="form-section">
+                        <label class="field-label" for="px-pass">Password (leave blank to keep existing password)</label>
+                        <input id="px-pass" type="password" class="input" placeholder="${p.password ? '•••••••• (unchanged)' : 'Optional'}" autocomplete="new-password" />
+                    </div>
+                    <div class="checkbox-grid">
+                        <label class="inline-check"><input type="checkbox" id="px-hostnames" ${p.proxy_hostnames ? 'checked' : ''} /><span>Proxy hostnames (DNS)</span></label>
+                        <label class="inline-check"><input type="checkbox" id="px-peers" ${p.proxy_peer_connections ? 'checked' : ''} /><span>Proxy peer connections</span></label>
+                        <label class="inline-check"><input type="checkbox" id="px-trackers" ${p.proxy_tracker_connections ? 'checked' : ''} /><span>Proxy tracker connections</span></label>
+                        <label class="inline-check"><input type="checkbox" id="px-force" ${p.force_proxy ? 'checked' : ''} /><span>Force proxy (block direct fallback)</span></label>
+                        <label class="inline-check"><input type="checkbox" id="px-anon" ${p.anonymous_mode ? 'checked' : ''} /><span>Anonymous mode</span></label>
+                    </div>
+                    <div class="form-actions"><button type="submit" class="btn btn-primary btn-sm">Save Proxy</button></div>
                 </form>
             `;
         }
@@ -558,7 +651,7 @@ export function createSettingsModal({ onConfigChanged, showToast }) {
             coreForm.addEventListener('submit', async (e) => {
                 e.preventDefault();
                 const payload = {};
-                coreForm.querySelectorAll('input[name]').forEach((input) => {
+                coreForm.querySelectorAll('input[name], select[name]').forEach((input) => {
                     if (input.dataset.skip) return;
                     if (input.type === 'checkbox') {
                         payload[input.name] = input.checked;
@@ -582,6 +675,36 @@ export function createSettingsModal({ onConfigChanged, showToast }) {
                     await onConfigChanged();
                 } catch (err) {
                     showToast(`Failed to save: ${err.message}`, 'danger');
+                }
+            });
+        }
+
+        // Proxy settings save
+        const proxyForm = backdrop.querySelector('#proxy-settings-form');
+        if (proxyForm) {
+            proxyForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const prev = (coreConfig && coreConfig.proxy) || {};
+                const newPass = backdrop.querySelector('#px-pass').value;
+                const proxy = {
+                    type: parseInt(backdrop.querySelector('#px-type').value, 10),
+                    hostname: backdrop.querySelector('#px-host').value.trim(),
+                    port: parseInt(backdrop.querySelector('#px-port').value, 10) || 0,
+                    username: backdrop.querySelector('#px-user').value.trim(),
+                    password: newPass !== '' ? newPass : (prev.password || ''),
+                    proxy_hostnames: backdrop.querySelector('#px-hostnames').checked,
+                    proxy_peer_connections: backdrop.querySelector('#px-peers').checked,
+                    proxy_tracker_connections: backdrop.querySelector('#px-trackers').checked,
+                    force_proxy: backdrop.querySelector('#px-force').checked,
+                    anonymous_mode: backdrop.querySelector('#px-anon').checked,
+                };
+                try {
+                    await api.setConfig({ proxy });
+                    coreConfig = { ...coreConfig, proxy };
+                    showToast('Proxy settings saved', 'success');
+                    await onConfigChanged();
+                } catch (err) {
+                    showToast(`Failed to save proxy: ${err.message}`, 'danger');
                 }
             });
         }

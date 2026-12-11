@@ -156,6 +156,7 @@ export const api = {
     // Core config & plugin lifecycle
     getConfig: () => rpc('core.get_config'),
     setConfig: (config) => rpc('core.set_config', [config]),
+    getListenPort: () => rpc('core.get_listen_port'),
     getEnabledPlugins: () => rpc('core.get_enabled_plugins'),
     getAvailablePlugins: () => rpc('core.get_available_plugins'),
     enablePlugin: (name) => rpc('core.enable_plugin', [name]),

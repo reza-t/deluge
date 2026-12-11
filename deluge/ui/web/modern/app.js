@@ -35,6 +35,9 @@ const state = {
     torrents: [],
     stats: {},
     sessionTotals: {},
+    coreConfig: null,
+    listenPort: null,
+    hideExternalIp: loadStorage('deluge.modern.hide_ip', '0') === '1',
     enabledPlugins: [],
     labels: [],
     schedulerState: null,
@@ -329,7 +332,14 @@ async function loadHostsList() {
 
 async function refreshPluginMeta() {
     try {
-        state.enabledPlugins = (await api.getEnabledPlugins()) || [];
+        const [plugins, cfg, port] = await Promise.all([
+            api.getEnabledPlugins().catch(() => []),
+            api.getConfig().catch(() => null),
+            api.getListenPort().catch(() => null),
+        ]);
+        state.enabledPlugins = plugins || [];
+        state.coreConfig = cfg;
+        state.listenPort = port;
     } catch (_) {
         state.enabledPlugins = [];
     }
@@ -1084,6 +1094,20 @@ document.addEventListener('click', (e) => {
     const moveChip = e.target.closest('[data-move-chip]');
     if (moveChip) {
         els.moveDestInput.value = moveChip.dataset.moveChip;
+        return;
+    }
+
+    const openSettingsBtn = e.target.closest('[data-open-settings]');
+    if (openSettingsBtn) {
+        settingsModal.open(openSettingsBtn.dataset.openSettings || 'network');
+        return;
+    }
+
+    const toggleIpBtn = e.target.closest('[data-toggle-ip]');
+    if (toggleIpBtn) {
+        state.hideExternalIp = !state.hideExternalIp;
+        saveStorage('deluge.modern.hide_ip', state.hideExternalIp ? '1' : '0');
+        renderActiveView();
     }
 });
 

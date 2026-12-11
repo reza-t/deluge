@@ -138,6 +138,8 @@ export function renderDashboard(container, state) {
         ? `<span class="badge badge-${state.schedulerState === 'Green' ? 'success' : state.schedulerState === 'Yellow' ? 'warning' : 'danger'}">Scheduler: ${escapeHtml(state.schedulerState)}</span>`
         : '';
 
+    const netSecurityHtml = renderNetworkSecurityPanel(state);
+
     container.innerHTML = `
         <div class="dash-grid-kpi">
             <article class="kpi-card">
@@ -349,5 +351,187 @@ export function renderDashboard(container, state) {
                 }
             </section>
         </div>
+
+        ${netSecurityHtml}
+    `;
+}
+
+const PROXY_TYPES = {
+    0: 'None',
+    1: 'SOCKS4',
+    2: 'SOCKS5',
+    3: 'SOCKS5 (Auth)',
+    4: 'HTTP',
+    5: 'HTTP (Auth)',
+    6: 'I2P',
+};
+
+const ENC_POLICY = {
+    0: { label: 'Forced', tone: 'success' },
+    1: { label: 'Enabled', tone: 'accent' },
+    2: { label: 'Disabled', tone: 'danger' },
+};
+
+const ENC_LEVEL = {
+    0: 'Handshake',
+    1: 'Full Stream',
+    2: 'Either',
+};
+
+function renderNetworkSecurityPanel(state) {
+    const cfg = state.coreConfig || {};
+    const stats = state.stats || {};
+    const proxy = cfg.proxy || {};
+    const proxyType = Number(proxy.type ?? 0);
+    const proxyEnabled = proxyType > 0;
+
+    const rawIp = stats.external_ip || '';
+    const ipDisplay = !rawIp
+        ? 'Not reported yet'
+        : state.hideExternalIp
+          ? '•••.•••.•••.•••'
+          : rawIp;
+
+    const activePort = state.listenPort || (Array.isArray(cfg.listen_ports) ? cfg.listen_ports[0] : null);
+    const listenIf = cfg.listen_interface || 'All interfaces (0.0.0.0)';
+    const outgoingIf = cfg.outgoing_interface || 'Default route';
+
+    const encIn = ENC_POLICY[cfg.enc_in_policy ?? 1] || ENC_POLICY[1];
+    const encOut = ENC_POLICY[cfg.enc_out_policy ?? 1] || ENC_POLICY[1];
+    const encLevel = ENC_LEVEL[cfg.enc_level ?? 2] || 'Either';
+
+    const isHttps = window.location.protocol === 'https:';
+    const hasBlocklist = (state.enabledPlugins || []).includes('Blocklist');
+    const allowRemote = Boolean(cfg.allow_remote);
+    const daemonPort = cfg.daemon_port || 58846;
+
+    const protocolBadges = [
+        ['DHT', cfg.dht],
+        ['PeX', cfg.utpex],
+        ['LSD', cfg.lsd],
+        ['UPnP', cfg.upnp],
+        ['NAT-PMP', cfg.natpmp],
+        ['SSL Torrents', cfg.ssl_torrents],
+        ['Blocklist', hasBlocklist],
+    ];
+
+    const proxyFlags = [];
+    if (proxyEnabled) {
+        if (proxy.force_proxy) proxyFlags.push(['Force Proxy', 'success']);
+        if (proxy.anonymous_mode) proxyFlags.push(['Anonymous Mode', 'success']);
+        if (proxy.proxy_hostnames) proxyFlags.push(['Proxy DNS', 'accent']);
+        if (proxy.proxy_peer_connections) proxyFlags.push(['Peers', 'neutral']);
+        if (proxy.proxy_tracker_connections) proxyFlags.push(['Trackers', 'neutral']);
+    }
+
+    return `
+        <section class="panel netsec-panel">
+            <div class="panel-header">
+                <div>
+                    <h3 class="panel-title">Network &amp; Security</h3>
+                    <p class="panel-subtitle">Live external IP, port &amp; interfaces, proxy setup, and encryption posture</p>
+                </div>
+                <div class="row gap-sm">
+                    <button type="button" class="btn btn-secondary btn-sm" data-open-settings="proxy">Proxy Settings</button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-open-settings="network">Network &amp; Security</button>
+                </div>
+            </div>
+
+            <div class="netsec-grid">
+                <div class="netsec-card">
+                    <div class="netsec-head">
+                        <span class="kpi-label">IP &amp; Connectivity</span>
+                        <span class="badge badge-${stats.has_incoming_connections ? 'success' : 'warning'}">
+                            ${stats.has_incoming_connections ? 'Incoming Open' : 'No Incoming'}
+                        </span>
+                    </div>
+                    <div class="netsec-kv-list">
+                        <div class="netsec-kv">
+                            <span>External IP</span>
+                            <div class="row gap-sm">
+                                <strong class="mono">${escapeHtml(ipDisplay)}</strong>
+                                ${
+                                    rawIp
+                                        ? `<button type="button" class="icon-btn icon-btn-xs" data-toggle-ip title="${state.hideExternalIp ? 'Show IP address' : 'Hide IP address'}" aria-label="Toggle external IP visibility">${state.hideExternalIp ? '👁' : '🙈'}</button>`
+                                        : ''
+                                }
+                            </div>
+                        </div>
+                        <div class="netsec-kv">
+                            <span>Listen Port</span>
+                            <strong class="mono tabular">${activePort ? escapeHtml(activePort) : '—'}${cfg.random_port ? ' (random)' : ' (fixed)'}</strong>
+                        </div>
+                        <div class="netsec-kv">
+                            <span>Listen Interface</span>
+                            <strong class="mono">${escapeHtml(listenIf)}</strong>
+                        </div>
+                        <div class="netsec-kv">
+                            <span>Outgoing Interface</span>
+                            <strong class="mono">${escapeHtml(outgoingIf)}</strong>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="netsec-card">
+                    <div class="netsec-head">
+                        <span class="kpi-label">Proxy Setup</span>
+                        <span class="badge badge-${proxyEnabled ? 'success' : 'neutral'}">
+                            ${escapeHtml(PROXY_TYPES[proxyType] || 'None')}
+                        </span>
+                    </div>
+                    ${
+                        proxyEnabled
+                            ? `<div class="netsec-kv-list">
+                                   <div class="netsec-kv">
+                                       <span>Endpoint</span>
+                                       <strong class="mono">${escapeHtml(proxy.hostname || '—')}:${escapeHtml(proxy.port || '')}</strong>
+                                   </div>
+                                   <div class="netsec-kv">
+                                       <span>Authentication</span>
+                                       <strong>${proxy.username ? `User "${escapeHtml(proxy.username)}"` : 'No credentials'}</strong>
+                                   </div>
+                               </div>
+                               <div class="netsec-badges">
+                                   ${proxyFlags.map(([lbl, tone]) => `<span class="badge badge-${tone}">${escapeHtml(lbl)}</span>`).join('')}
+                               </div>`
+                            : `<div class="netsec-empty">
+                                   <strong>Direct connection (no proxy)</strong>
+                                   <div class="muted text-xs">Configure SOCKS5, HTTP, or I2P under Proxy Settings if needed.</div>
+                               </div>`
+                    }
+                </div>
+
+                <div class="netsec-card">
+                    <div class="netsec-head">
+                        <span class="kpi-label">Encryption &amp; Access</span>
+                        <span class="badge badge-${encOut.tone === 'danger' || encIn.tone === 'danger' ? 'danger' : encOut.tone === 'success' && encIn.tone === 'success' ? 'success' : 'accent'}">
+                            ${escapeHtml(encLevel)}
+                        </span>
+                    </div>
+                    <div class="netsec-kv-list">
+                        <div class="netsec-kv">
+                            <span>Peer Encryption</span>
+                            <strong>In: <span class="text-${encIn.tone === 'danger' ? 'danger' : encIn.tone === 'success' ? 'success' : 'accent'}">${encIn.label}</span> · Out: <span class="text-${encOut.tone === 'danger' ? 'danger' : encOut.tone === 'success' ? 'success' : 'accent'}">${encOut.label}</span></strong>
+                        </div>
+                        <div class="netsec-kv">
+                            <span>Remote RPC (:${escapeHtml(daemonPort)})</span>
+                            <strong>${allowRemote ? 'Remote clients allowed' : 'Localhost only'}</strong>
+                        </div>
+                        <div class="netsec-kv">
+                            <span>Web UI Transport</span>
+                            <strong class="${isHttps ? 'text-success' : 'muted'}">${isHttps ? 'HTTPS (encrypted)' : 'HTTP (local LAN)'}</strong>
+                        </div>
+                    </div>
+                    <div class="netsec-badges">
+                        ${protocolBadges
+                            .map(
+                                ([lbl, on]) =>
+                                    `<span class="badge badge-${on ? 'accent' : 'neutral'}" style="${on ? '' : 'opacity:0.55'}">${escapeHtml(lbl)}: ${on ? 'On' : 'Off'}</span>`
+                            )
+                            .join('')}
+                    </div>
+                </div>
+            </div>
+        </section>
     `;
 }
