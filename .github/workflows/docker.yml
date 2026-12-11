@@ -126,8 +126,8 @@ jobs:
           trap cleanup EXIT
 
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8112/ >/dev/null; then
-              echo "Web UI responded on attempt $i"
+            if curl -fsS http://127.0.0.1:8112/ | grep -q "modern/app.js"; then
+              echo "Modern Web UI responded on attempt $i"
               break
             fi
             sleep 1
@@ -136,6 +136,11 @@ jobs:
               exit 1
             fi
           done
+
+          curl -fsS http://127.0.0.1:8112/modern/styles.css >/dev/null
+          curl -fsSI http://127.0.0.1:8112/modern/app.js | grep -qi "javascript"
+          curl -fsS http://127.0.0.1:8112/classic | grep -q "Deluge WebUI"
+          echo "Both Modern UI (/) and Classic UI (/classic) verified."
 
           test -f "$TMP_DIR/config/core.conf"
           OWNER="$(stat -c '%u:%g' "$TMP_DIR/config/core.conf")"

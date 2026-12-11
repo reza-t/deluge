@@ -495,6 +495,19 @@ class Themes(static.File):
             return child
 
 
+class ClassicUI(resource.Resource):
+    """Serves the stock ExtJS Web UI at /classic."""
+
+    isLeaf = True
+
+    def __init__(self, top_level):
+        super().__init__()
+        self._top_level = top_level
+
+    def render_GET(self, request):  # NOQA: N802
+        return self._top_level.render_classic(request)
+
+
 class TopLevel(resource.Resource):
     __stylesheets = [
         'css/ext-all-notheme.css',
@@ -575,6 +588,9 @@ class TopLevel(resource.Resource):
         self.putChild(b'render', Render())
         self.putChild(b'themes', Themes(rpath('themes')))
         self.putChild(b'tracker', Tracker())
+        self.putChild(b'classic', ClassicUI(self))
+        if os.path.isdir(rpath('modern')):
+            self.putChild(b'modern', static.File(rpath('modern')))
 
     @property
     def stylesheets(self):
@@ -637,6 +653,25 @@ class TopLevel(resource.Resource):
         return super().getChildWithDefault(path, request)
 
     def render(self, request):
+        modern_env = os.environ.get('DELUGE_MODERN_UI', '1').strip().lower()
+        ui_arg = request.args.get(b'ui', [b''])[-1].decode().lower()
+        modern_index = rpath('modern', 'index.html')
+
+        if (
+            modern_env not in ('0', 'false', 'no', 'off')
+            and ui_arg != 'classic'
+            and os.path.isfile(modern_index)
+        ):
+            request.setHeader(b'content-type', b'text/html; charset=utf-8')
+            request.setHeader(b'cache-control', b'no-cache')
+            base = request.base.decode()
+            with open(modern_index, encoding='utf-8') as f:
+                html = f.read().replace('__BASE__', base)
+            return html.encode('utf-8')
+
+        return self.render_classic(request)
+
+    def render_classic(self, request):
         uri_true = ('true', 'yes', 'on', '1')
         uri_false = ('false', 'no', 'off', '0')
 

@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Deluge</title>
+    <link rel="icon" sizes="32x32" type="image/png" href="__BASE__icons/deluge-32.png" />
+    <link rel="icon" sizes="192x192" type="image/png" href="__BASE__icons/deluge-192.png" />
+    <script>
+        window.__DELUGE_BASE__ = "__BASE__";
+        (function () {
+            try {
+                var saved = localStorage.getItem("deluge.modern.theme") || "auto";
+                if (saved === "dark" || saved === "light") {
+                    document.documentElement.setAttribute("data-theme", saved);
+                }
+            } catch (_) {}
+        })();
+    </script>
+    <link rel="stylesheet" href="__BASE__modern/styles.css" />
+</head>
+<body>
+    <!-- Login View -->
+    <div id="login-view" class="center-screen hidden" role="main">
+        <div class="auth-card">
+            <div class="auth-brand">
+                <img src="__BASE__icons/deluge-32.png" alt="Deluge" class="brand-icon" />
+                <div>
+                    <h1>Deluge</h1>
+                    <p class="muted">Sign in to your BitTorrent client</p>
+                </div>
+            </div>
+            <form id="login-form" autocomplete="on">
+                <label for="login-password" class="field-label">Password</label>
+                <input
+                    id="login-password"
+                    type="password"
+                    class="input"
+                    placeholder="Enter Web UI password"
+                    autocomplete="current-password"
+                    required
+                    autofocus
+                />
+                <div id="login-error" class="inline-error hidden" role="alert"></div>
+                <button type="submit" id="login-submit" class="btn btn-primary btn-full">
+                    Sign In
+                </button>
+            </form>
+            <div class="auth-footer">
+                <a href="__BASE__classic" class="text-link">Switch to Classic UI</a>
+                <button type="button" class="icon-btn theme-toggle-btn" title="Toggle theme" aria-label="Toggle color theme"></button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Daemon Connection View (shown only if web server isn't connected to deluged) -->
+    <div id="connect-view" class="center-screen hidden" role="main">
+        <div class="auth-card auth-card-wide">
+            <div class="auth-brand">
+                <img src="__BASE__icons/deluge-32.png" alt="Deluge" class="brand-icon" />
+                <div>
+                    <h1>Connect to Daemon</h1>
+                    <p class="muted">Choose a Deluge daemon to manage</p>
+                </div>
+            </div>
+            <div id="hosts-list" class="hosts-list"></div>
+            <div id="connect-error" class="inline-error hidden" role="alert"></div>
+            <div class="auth-footer">
+                <button type="button" id="refresh-hosts-btn" class="btn btn-secondary">Refresh</button>
+                <div class="row gap-sm">
+                    <a href="__BASE__classic" class="text-link">Classic UI</a>
+                    <button type="button" id="connect-logout-btn" class="btn btn-ghost">Logout</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main App Shell -->
+    <div id="app-shell" class="app-shell hidden">
+        <header class="topbar">
+            <div class="topbar-left">
+                <div class="brand">
+                    <img src="__BASE__icons/deluge-32.png" alt="" class="brand-icon-sm" />
+                    <span class="brand-name">Deluge</span>
+                </div>
+                <nav class="nav-tabs" aria-label="Primary">
+                    <button type="button" class="nav-tab active" data-view="dashboard">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <rect x="3" y="3" width="7" height="9" rx="1.5" />
+                            <rect x="14" y="3" width="7" height="5" rx="1.5" />
+                            <rect x="14" y="12" width="7" height="9" rx="1.5" />
+                            <rect x="3" y="16" width="7" height="5" rx="1.5" />
+                        </svg>
+                        <span>Dashboard</span>
+                    </button>
+                    <button type="button" class="nav-tab" data-view="torrents">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <path d="M12 3v12m0 0-4-4m4 4 4-4" stroke-linecap="round" stroke-linejoin="round" />
+                            <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke-linecap="round" />
+                        </svg>
+                        <span>Torrents</span>
+                        <span id="nav-torrent-count" class="nav-badge">0</span>
+                    </button>
+                </nav>
+            </div>
+
+            <div class="topbar-right">
+                <span id="poll-indicator" class="status-dot connected" title="Connected to deluged"></span>
+                <button type="button" class="icon-btn theme-toggle-btn" title="Theme: Auto" aria-label="Toggle color theme"></button>
+                <a href="__BASE__classic" class="btn btn-ghost btn-sm" title="Open original Deluge Web UI">
+                    Classic UI ↗
+                </a>
+                <button type="button" id="logout-btn" class="btn btn-ghost btn-sm" title="Sign out">
+                    Logout
+                </button>
+            </div>
+        </header>
+
+        <main class="main-content">
+            <!-- Dashboard View -->
+            <section id="view-dashboard" class="view-section" aria-label="Dashboard"></section>
+
+            <!-- Torrents View -->
+            <section id="view-torrents" class="view-section hidden" aria-label="Torrents">
+                <div class="toolbar">
+                    <div class="toolbar-left">
+                        <h2 class="section-title">Torrents</h2>
+                        <span id="torrents-summary" class="muted">0 torrents</span>
+                    </div>
+                    <div class="toolbar-right">
+                        <label class="sort-control">
+                            <span class="muted">Sort</span>
+                            <select id="sort-select" class="select">
+                                <option value="time_added:desc">Recently Added</option>
+                                <option value="name:asc">Name (A–Z)</option>
+                                <option value="name:desc">Name (Z–A)</option>
+                                <option value="download_payload_rate:desc">Download Speed</option>
+                                <option value="upload_payload_rate:desc">Upload Speed</option>
+                                <option value="progress:desc">Progress</option>
+                                <option value="ratio:desc">Ratio</option>
+                                <option value="total_size:desc">Size</option>
+                                <option value="state:asc">Status</option>
+                            </select>
+                        </label>
+                    </div>
+                </div>
+                <div id="torrent-list" class="torrent-list"></div>
+            </section>
+        </main>
+
+        <footer class="statusbar">
+            <div class="statusbar-left">
+                <span class="stat-pill stat-down" title="Current download speed">
+                    <span class="arrow">↓</span>
+                    <strong id="foot-down">0 B/s</strong>
+                    <span id="foot-down-limit" class="stat-limit hidden"></span>
+                </span>
+                <span class="stat-pill stat-up" title="Current upload speed">
+                    <span class="arrow">↑</span>
+                    <strong id="foot-up">0 B/s</strong>
+                    <span id="foot-up-limit" class="stat-limit hidden"></span>
+                </span>
+                <span class="stat-divider"></span>
+                <span class="stat-item" title="Connected peers">
+                    Peers: <strong id="foot-peers">0</strong>
+                </span>
+                <span class="stat-item" title="DHT nodes">
+                    DHT: <strong id="foot-dht">0</strong>
+                </span>
+                <span class="stat-item" title="Free disk space in download folder">
+                    Free: <strong id="foot-free">—</strong>
+                </span>
+            </div>
+            <div class="statusbar-right">
+                <span id="foot-scheduler" class="scheduler-pill hidden"></span>
+                <span id="foot-incoming" class="stat-item"></span>
+            </div>
+        </footer>
+    </div>
+
+    <!-- Remove Confirmation Modal -->
+    <div id="remove-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="remove-modal-title">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3 id="remove-modal-title">Remove Torrent</h3>
+                <button type="button" class="icon-btn" id="remove-modal-close" aria-label="Close">✕</button>
+            </div>
+            <div class="modal-body">
+                <p id="remove-modal-desc" class="modal-desc"></p>
+                <label class="checkbox-row danger-box">
+                    <input type="checkbox" id="remove-with-data" />
+                    <div>
+                        <strong>Also delete downloaded files from disk</strong>
+                        <div class="muted text-xs">Leave unchecked to remove only from Deluge and keep your files.</div>
+                    </div>
+                </label>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" id="remove-cancel-btn">Cancel</button>
+                <button type="button" class="btn btn-danger" id="remove-confirm-btn">Remove</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Container -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <script type="module" src="__BASE__modern/app.js"></script>
+</body>
+</html>
