@@ -1,11 +1,13 @@
 /**
- * Deluge Modern Web UI — Step 1 Core Application
- * Handles auth, daemon connection, live polling, Dashboard & Torrents views,
- * dark/light theme toggle, and single-torrent Pause / Resume / Remove.
+ * Deluge Modern Web UI — Full Application (Steps 1–5)
+ * Dashboard, Search & Filters, Bulk Actions, Keyboard Shortcuts,
+ * Add Torrent + Drag & Drop, Details Drawer, and Settings + 4 Plugins.
  */
 
+import { createAddModal } from './add-modal.js';
 import { api, TORRENT_KEYS } from './api.js';
 import { renderDashboard } from './dashboard.js';
+import { createDetailsDrawer } from './details-drawer.js';
 import {
     escapeHtml,
     formatBytes,
@@ -17,6 +19,7 @@ import {
     getTorrentPath,
     normalizeState,
 } from './format.js';
+import { createSettingsModal } from './settings-modal.js';
 
 const POLL_MS = 2000;
 const MAX_HISTORY = 60;
@@ -33,11 +36,22 @@ const state = {
     stats: {},
     sessionTotals: {},
     enabledPlugins: [],
+    labels: [],
     schedulerState: null,
     speedHistory: [],
     pollTimer: null,
     pollInFlight: false,
-    pendingRemoveId: null,
+
+    // Filters & selection (Step 2)
+    search: '',
+    filterStatus: 'all',
+    filterLabel: '',
+    filterTracker: '',
+    selectedIds: new Set(),
+
+    // Pending modal targets
+    pendingRemoveIds: [],
+    pendingMoveIds: [],
 };
 
 const els = {
@@ -56,13 +70,25 @@ const els = {
     appShell: document.getElementById('app-shell'),
     navTabs: document.querySelectorAll('.nav-tab'),
     navTorrentCount: document.getElementById('nav-torrent-count'),
+    searchInput: document.getElementById('search-input'),
+    searchClear: document.getElementById('search-clear'),
+    addTorrentBtn: document.getElementById('add-torrent-btn'),
+    settingsBtn: document.getElementById('settings-btn'),
+    shortcutsBtn: document.getElementById('shortcuts-btn'),
     pollIndicator: document.getElementById('poll-indicator'),
     logoutBtn: document.getElementById('logout-btn'),
 
     viewDashboard: document.getElementById('view-dashboard'),
     viewTorrents: document.getElementById('view-torrents'),
+    filterSidebar: document.getElementById('filter-sidebar'),
+    selectAllCheckbox: document.getElementById('select-all-checkbox'),
     torrentsSummary: document.getElementById('torrents-summary'),
+    clearFiltersBtn: document.getElementById('clear-filters-btn'),
     sortSelect: document.getElementById('sort-select'),
+    bulkBar: document.getElementById('bulk-bar'),
+    bulkCount: document.getElementById('bulk-count'),
+    bulkClearBtn: document.getElementById('bulk-clear-btn'),
+    bulkLabelSelect: document.getElementById('bulk-label-select'),
     torrentList: document.getElementById('torrent-list'),
 
     footDown: document.getElementById('foot-down'),
@@ -76,11 +102,23 @@ const els = {
     footIncoming: document.getElementById('foot-incoming'),
 
     removeModal: document.getElementById('remove-modal'),
+    removeModalTitle: document.getElementById('remove-modal-title'),
     removeModalDesc: document.getElementById('remove-modal-desc'),
     removeWithData: document.getElementById('remove-with-data'),
     removeModalClose: document.getElementById('remove-modal-close'),
     removeCancelBtn: document.getElementById('remove-cancel-btn'),
     removeConfirmBtn: document.getElementById('remove-confirm-btn'),
+
+    moveModal: document.getElementById('move-modal'),
+    moveModalDesc: document.getElementById('move-modal-desc'),
+    moveDestInput: document.getElementById('move-dest-input'),
+    moveQuickChips: document.getElementById('move-quick-chips'),
+    moveModalClose: document.getElementById('move-modal-close'),
+    moveCancelBtn: document.getElementById('move-cancel-btn'),
+    moveConfirmBtn: document.getElementById('move-confirm-btn'),
+
+    shortcutsModal: document.getElementById('shortcuts-modal'),
+    shortcutsModalClose: document.getElementById('shortcuts-modal-close'),
 
     toastContainer: document.getElementById('toast-container'),
 };
@@ -99,6 +137,55 @@ function saveStorage(key, value) {
     } catch (_) {}
 }
 
+function showToast(message, tone = 'info') {
+    const el = document.createElement('div');
+    el.className = `toast toast-${tone}`;
+    el.textContent = message;
+    els.toastContainer.appendChild(el);
+    setTimeout(() => {
+        el.classList.add('toast-leaving');
+        setTimeout(() => el.remove(), 220);
+    }, 3200);
+}
+
+function getKnownPaths(defaultPath = '/downloads') {
+    const set = new Set();
+    if (defaultPath) set.add(defaultPath);
+    for (const t of state.torrents) {
+        const p = getTorrentPath(t);
+        if (p) set.add(p);
+    }
+    return [...set].sort();
+}
+
+const hasLabelPlugin = () => state.enabledPlugins.includes('Label');
+const getLabels = () => state.labels;
+
+/* ---------- Feature Controllers ---------- */
+
+const detailsDrawer = createDetailsDrawer({
+    onAction: (action, id) => handleTorrentAction(action, id),
+    onOpenMove: (ids) => openMoveModal(ids),
+    onRefresh: () => pollOnce(),
+    showToast,
+});
+
+const addModal = createAddModal({
+    getKnownPaths,
+    getLabels,
+    hasLabelPlugin,
+    onAdded: () => pollOnce(),
+    showToast,
+});
+
+const settingsModal = createSettingsModal({
+    onConfigChanged: async () => {
+        await refreshPluginMeta();
+        await pollOnce();
+    },
+    showToast,
+});
+
 /* ---------- Theme ---------- */
 
 function applyTheme(mode) {
@@ -110,11 +197,7 @@ function applyTheme(mode) {
         document.documentElement.removeAttribute('data-theme');
     }
 
-    const icons = {
-        auto: '◐',
-        dark: '🌙',
-        light: '☀',
-    };
+    const icons = { auto: '◐', dark: '🌙', light: '☀' };
     const labels = {
         auto: 'Theme: System (click for Dark)',
         dark: 'Theme: Dark (click for Light)',
@@ -128,24 +211,10 @@ function applyTheme(mode) {
 
 function cycleTheme() {
     const order = ['auto', 'dark', 'light'];
-    const next = order[(order.indexOf(state.theme) + 1) % order.length];
-    applyTheme(next);
+    applyTheme(order[(order.indexOf(state.theme) + 1) % order.length]);
 }
 
-/* ---------- Toasts ---------- */
-
-function showToast(message, tone = 'info') {
-    const el = document.createElement('div');
-    el.className = `toast toast-${tone}`;
-    el.textContent = message;
-    els.toastContainer.appendChild(el);
-    setTimeout(() => {
-        el.classList.add('toast-leaving');
-        setTimeout(() => el.remove(), 220);
-    }, 3200);
-}
-
-/* ---------- Screens ---------- */
+/* ---------- Screens & Views ---------- */
 
 function showScreen(screen) {
     els.loginView.classList.toggle('hidden', screen !== 'login');
@@ -202,20 +271,16 @@ async function ensureDaemonConnected() {
         return;
     }
 
-    // Try auto-connecting if there is a single local/online daemon
     try {
         const hosts = await api.getHosts();
         if (hosts && hosts.length === 1) {
-            const hostId = hosts[0][0];
-            await api.connect(hostId);
+            await api.connect(hosts[0][0]);
             if (await api.connected()) {
                 await startApp();
                 return;
             }
         }
-    } catch (_) {
-        // Fall through to manual host selector
-    }
+    } catch (_) {}
 
     showScreen('connect');
     await loadHostsList();
@@ -259,18 +324,30 @@ async function loadHostsList() {
     }
 }
 
-/* ---------- App Polling & Rendering ---------- */
+/* ---------- Polling & Plugin Metadata ---------- */
 
-async function startApp() {
-    showScreen('app');
-    setView(state.view);
-
+async function refreshPluginMeta() {
     try {
         state.enabledPlugins = (await api.getEnabledPlugins()) || [];
     } catch (_) {
         state.enabledPlugins = [];
     }
 
+    if (hasLabelPlugin()) {
+        try {
+            state.labels = (await api.labelGetLabels()) || [];
+        } catch (_) {
+            state.labels = [];
+        }
+    } else {
+        state.labels = [];
+    }
+}
+
+async function startApp() {
+    showScreen('app');
+    setView(state.view);
+    await refreshPluginMeta();
     await pollOnce();
     startPolling();
 }
@@ -278,9 +355,7 @@ async function startApp() {
 function startPolling() {
     stopPolling();
     state.pollTimer = setInterval(() => {
-        if (!document.hidden) {
-            pollOnce();
-        }
+        if (!document.hidden) pollOnce();
     }, POLL_MS);
 }
 
@@ -310,6 +385,22 @@ async function pollOnce() {
             ...data,
         }));
 
+        // Drop stale selected IDs for removed torrents
+        const liveIds = new Set(state.torrents.map((t) => t.id));
+        for (const id of [...state.selectedIds]) {
+            if (!liveIds.has(id)) state.selectedIds.delete(id);
+        }
+
+        // Sync label list from filter tree if Label plugin is active
+        if (ui.filters && Array.isArray(ui.filters.label)) {
+            const fromTree = ui.filters.label
+                .map(([name]) => name)
+                .filter((name) => name && name !== 'All' && name !== 'No Label');
+            if (fromTree.length > 0) {
+                state.labels = [...new Set([...state.labels, ...fromTree])].sort();
+            }
+        }
+
         state.speedHistory.push({
             down: state.stats.download_rate || 0,
             up: state.stats.upload_rate || 0,
@@ -318,18 +409,18 @@ async function pollOnce() {
             state.speedHistory.shift();
         }
 
-        // Fetch session totals (best-effort)
         try {
             state.sessionTotals = (await api.getSessionTotals()) || {};
         } catch (_) {}
 
-        // Fetch Scheduler state if plugin is active (best-effort)
         if (state.enabledPlugins.includes('Scheduler')) {
             try {
                 state.schedulerState = await api.getSchedulerState();
             } catch (_) {
                 state.schedulerState = null;
             }
+        } else {
+            state.schedulerState = null;
         }
 
         els.pollIndicator.className = 'status-dot connected';
@@ -338,6 +429,7 @@ async function pollOnce() {
 
         renderFooter();
         renderActiveView();
+        detailsDrawer.refreshIfOpen();
     } catch (err) {
         if (err.code === 1 || /not authenticated/i.test(err.message)) {
             stopPolling();
@@ -349,6 +441,157 @@ async function pollOnce() {
         els.pollIndicator.title = `Connection error: ${err.message}`;
     } finally {
         state.pollInFlight = false;
+    }
+}
+
+/* ---------- Filtering & Sorting ---------- */
+
+function getFilteredTorrents() {
+    const q = state.search.trim().toLowerCase();
+
+    const filtered = state.torrents.filter((t) => {
+        if (state.filterStatus !== 'all') {
+            const norm = normalizeState(t.state);
+            if (state.filterStatus === 'error') {
+                if (!getTorrentIssue(t)) return false;
+            } else if (norm.key !== state.filterStatus) {
+                return false;
+            }
+        }
+
+        if (state.filterLabel) {
+            if (state.filterLabel === '__unlabeled__') {
+                if (t.label) return false;
+            } else if ((t.label || '') !== state.filterLabel) {
+                return false;
+            }
+        }
+
+        if (state.filterTracker) {
+            if ((t.tracker_host || 'No tracker') !== state.filterTracker) return false;
+        }
+
+        if (q) {
+            const hay = `${t.name || ''} ${t.label || ''} ${t.tracker_host || ''} ${getTorrentPath(t)}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+        }
+
+        return true;
+    });
+
+    const [field, dir] = (state.sort || 'time_added:desc').split(':');
+    const mult = dir === 'asc' ? 1 : -1;
+    return filtered.sort((a, b) => {
+        const av = a[field];
+        const bv = b[field];
+        if (typeof av === 'string' || typeof bv === 'string') {
+            return String(av || '').localeCompare(String(bv || ''), undefined, { sensitivity: 'base' }) * mult;
+        }
+        return ((av || 0) - (bv || 0)) * mult;
+    });
+}
+
+function renderSidebar() {
+    const counts = { all: state.torrents.length, downloading: 0, seeding: 0, paused: 0, checking: 0, queued: 0, error: 0 };
+    const labels = new Map();
+    const trackers = new Map();
+
+    for (const t of state.torrents) {
+        const norm = normalizeState(t.state);
+        if (counts[norm.key] !== undefined) counts[norm.key]++;
+        if (getTorrentIssue(t)) counts.error++;
+
+        const lbl = t.label ? t.label : '__unlabeled__';
+        labels.set(lbl, (labels.get(lbl) || 0) + 1);
+
+        const tr = t.tracker_host || 'No tracker';
+        trackers.set(tr, (trackers.get(tr) || 0) + 1);
+    }
+
+    const statusItems = [
+        ['all', 'All', counts.all, '●'],
+        ['downloading', 'Downloading', counts.downloading, '↓'],
+        ['seeding', 'Seeding', counts.seeding, '↑'],
+        ['paused', 'Paused', counts.paused, '⏸'],
+        ['checking', 'Checking', counts.checking, '↻'],
+        ['queued', 'Queued', counts.queued, '⏳'],
+        ['error', 'Errored', counts.error, '!'],
+    ].filter(([key, , cnt]) => key === 'all' || key === 'downloading' || key === 'seeding' || key === 'paused' || cnt > 0);
+
+    const sortedLabels = [...labels.entries()].sort((a, b) => b[1] - a[1]);
+    const sortedTrackers = [...trackers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
+
+    els.filterSidebar.innerHTML = `
+        <div class="sidebar-group">
+            <div class="sidebar-heading">Status</div>
+            ${statusItems
+                .map(
+                    ([key, label, cnt, icon]) => `
+                    <button type="button" class="sidebar-item ${state.filterStatus === key ? 'active' : ''}" data-filter-status="${key}">
+                        <span class="sidebar-item-label"><span class="sidebar-icon">${icon}</span>${escapeHtml(label)}</span>
+                        <span class="sidebar-count">${cnt}</span>
+                    </button>`
+                )
+                .join('')}
+        </div>
+
+        <div class="sidebar-group">
+            <div class="sidebar-heading">Labels</div>
+            <button type="button" class="sidebar-item ${state.filterLabel === '' ? 'active' : ''}" data-filter-label="">
+                <span class="sidebar-item-label">All Labels</span>
+                <span class="sidebar-count">${state.torrents.length}</span>
+            </button>
+            ${sortedLabels
+                .map(([lbl, cnt]) => {
+                    const display = lbl === '__unlabeled__' ? 'Unlabeled' : lbl;
+                    return `
+                    <button type="button" class="sidebar-item ${state.filterLabel === lbl ? 'active' : ''}" data-filter-label="${escapeHtml(lbl)}">
+                        <span class="sidebar-item-label">${escapeHtml(display)}</span>
+                        <span class="sidebar-count">${cnt}</span>
+                    </button>`;
+                })
+                .join('')}
+        </div>
+
+        <div class="sidebar-group">
+            <div class="sidebar-heading">Trackers</div>
+            <button type="button" class="sidebar-item ${state.filterTracker === '' ? 'active' : ''}" data-filter-tracker="">
+                <span class="sidebar-item-label">All Trackers</span>
+                <span class="sidebar-count">${state.torrents.length}</span>
+            </button>
+            ${sortedTrackers
+                .map(
+                    ([tr, cnt]) => `
+                    <button type="button" class="sidebar-item ${state.filterTracker === tr ? 'active' : ''}" data-filter-tracker="${escapeHtml(tr)}" title="${escapeHtml(tr)}">
+                        <span class="sidebar-item-label truncate">${escapeHtml(tr)}</span>
+                        <span class="sidebar-count">${cnt}</span>
+                    </button>`
+                )
+                .join('')}
+        </div>
+    `;
+}
+
+function renderBulkBar(visibleList) {
+    const count = state.selectedIds.size;
+    els.bulkBar.classList.toggle('hidden', count === 0);
+    els.bulkCount.textContent = `${count} selected`;
+
+    const visibleIds = visibleList.map((t) => t.id);
+    const allSelected = visibleIds.length > 0 && visibleIds.every((id) => state.selectedIds.has(id));
+    const someSelected = visibleIds.some((id) => state.selectedIds.has(id));
+    els.selectAllCheckbox.checked = allSelected;
+    els.selectAllCheckbox.indeterminate = !allSelected && someSelected;
+
+    if (hasLabelPlugin()) {
+        els.bulkLabelSelect.classList.remove('hidden');
+        els.bulkLabelSelect.innerHTML = `
+            <option value="__prompt__">Set Label…</option>
+            <option value="">No Label (clear)</option>
+            ${state.labels.map((l) => `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`).join('')}
+        `;
+    } else {
+        els.bulkLabelSelect.classList.add('hidden');
     }
 }
 
@@ -383,50 +626,58 @@ function renderActiveView() {
     if (state.view === 'dashboard') {
         renderDashboard(els.viewDashboard, state);
     } else {
+        renderSidebar();
         renderTorrentList();
     }
 }
 
-function sortTorrents(list) {
-    const [field, dir] = (state.sort || 'time_added:desc').split(':');
-    const mult = dir === 'asc' ? 1 : -1;
-
-    return [...list].sort((a, b) => {
-        const av = a[field];
-        const bv = b[field];
-        if (typeof av === 'string' || typeof bv === 'string') {
-            return String(av || '').localeCompare(String(bv || ''), undefined, { sensitivity: 'base' }) * mult;
-        }
-        return ((av || 0) - (bv || 0)) * mult;
-    });
-}
-
 function renderTorrentList() {
-    const sorted = sortTorrents(state.torrents);
-    els.torrentsSummary.textContent = `${sorted.length} ${sorted.length === 1 ? 'torrent' : 'torrents'}`;
+    const visible = getFilteredTorrents();
+    const hasFilters = Boolean(
+        state.search.trim() || state.filterStatus !== 'all' || state.filterLabel || state.filterTracker
+    );
 
-    if (sorted.length === 0) {
-        els.torrentList.innerHTML = `
-            <div class="empty-state">
-                <div class="empty-icon">↓</div>
-                <h3>No torrents yet</h3>
-                <p class="muted">Torrents added to Deluge will appear here automatically.</p>
-            </div>
-        `;
+    els.clearFiltersBtn.classList.toggle('hidden', !hasFilters);
+    els.torrentsSummary.textContent = hasFilters
+        ? `Showing ${visible.length} of ${state.torrents.length}`
+        : `${visible.length} ${visible.length === 1 ? 'torrent' : 'torrents'}`;
+
+    renderBulkBar(visible);
+
+    if (visible.length === 0) {
+        els.torrentList.innerHTML = hasFilters
+            ? `<div class="empty-state">
+                   <div class="empty-icon">⌕</div>
+                   <h3>No matching torrents</h3>
+                   <p class="muted">Try clearing your search or sidebar filters.</p>
+               </div>`
+            : `<div class="empty-state">
+                   <div class="empty-icon">↓</div>
+                   <h3>No torrents yet</h3>
+                   <p class="muted">Drag &amp; drop a <code>.torrent</code> file anywhere or click <strong>+ Add Torrent</strong>.</p>
+               </div>`;
         return;
     }
 
-    els.torrentList.innerHTML = sorted
+    const activeDetailId = detailsDrawer.getCurrentId();
+
+    els.torrentList.innerHTML = visible
         .map((t) => {
             const norm = normalizeState(t.state);
             const pct = Math.min(100, Math.max(0, t.progress || 0));
             const isPaused = norm.key === 'paused';
             const issue = getTorrentIssue(t);
             const path = getTorrentPath(t);
+            const checked = state.selectedIds.has(t.id);
+            const isActive = activeDetailId === t.id;
 
             return `
-            <article class="torrent-card" data-id="${escapeHtml(t.id)}">
-                <div class="torrent-main">
+            <article class="torrent-card ${checked ? 'selected' : ''} ${isActive ? 'active' : ''}" data-id="${escapeHtml(t.id)}">
+                <label class="row-check" title="Select torrent">
+                    <input type="checkbox" class="torrent-checkbox" data-select-id="${escapeHtml(t.id)}" ${checked ? 'checked' : ''} />
+                </label>
+
+                <div class="torrent-main" data-open-details="${escapeHtml(t.id)}">
                     <div class="torrent-top">
                         <h3 class="torrent-name">${escapeHtml(t.name)}</h3>
                         <div class="torrent-badges">
@@ -469,6 +720,13 @@ function renderTorrentList() {
                     >${isPaused ? '▶' : '⏸'}</button>
                     <button
                         type="button"
+                        class="icon-btn"
+                        data-open-details="${escapeHtml(t.id)}"
+                        title="Torrent details (files, peers, trackers, options)"
+                        aria-label="Details for ${escapeHtml(t.name)}"
+                    >⋯</button>
+                    <button
+                        type="button"
                         class="icon-btn icon-btn-danger"
                         data-action="remove"
                         data-id="${escapeHtml(t.id)}"
@@ -481,7 +739,7 @@ function renderTorrentList() {
         .join('');
 }
 
-/* ---------- Torrent Actions ---------- */
+/* ---------- Single & Bulk Torrent Actions ---------- */
 
 async function handleTorrentAction(action, id) {
     const torrent = state.torrents.find((t) => t.id === id);
@@ -497,38 +755,121 @@ async function handleTorrentAction(action, id) {
             showToast(`Resumed "${torrent.name}"`, 'success');
             await pollOnce();
         } else if (action === 'remove') {
-            openRemoveModal(torrent);
+            openRemoveModal([id]);
         }
     } catch (err) {
         showToast(`Action failed: ${err.message}`, 'danger');
     }
 }
 
-function openRemoveModal(torrent) {
-    state.pendingRemoveId = torrent.id;
-    els.removeModalDesc.textContent = `Remove "${torrent.name}" from Deluge?`;
+async function handleBulkAction(action) {
+    const ids = [...state.selectedIds];
+    if (ids.length === 0) return;
+
+    try {
+        if (action === 'pause') {
+            await api.pauseTorrents(ids);
+            showToast(`Paused ${ids.length} torrents`, 'info');
+            await pollOnce();
+        } else if (action === 'resume') {
+            await api.resumeTorrents(ids);
+            showToast(`Resumed ${ids.length} torrents`, 'success');
+            await pollOnce();
+        } else if (action === 'recheck') {
+            await api.forceRecheck(ids);
+            showToast(`Recheck queued for ${ids.length} torrents`, 'info');
+            await pollOnce();
+        } else if (action === 'move') {
+            openMoveModal(ids);
+        } else if (action === 'remove') {
+            openRemoveModal(ids);
+        }
+    } catch (err) {
+        showToast(`Bulk action failed: ${err.message}`, 'danger');
+    }
+}
+
+/* ---------- Remove & Move Modals ---------- */
+
+function openRemoveModal(ids) {
+    state.pendingRemoveIds = ids;
+    if (ids.length === 1) {
+        const t = state.torrents.find((x) => x.id === ids[0]);
+        els.removeModalTitle.textContent = 'Remove Torrent';
+        els.removeModalDesc.textContent = `Remove "${t ? t.name : ids[0]}" from Deluge?`;
+    } else {
+        els.removeModalTitle.textContent = `Remove ${ids.length} Torrents`;
+        els.removeModalDesc.textContent = `Remove ${ids.length} selected torrents from Deluge?`;
+    }
     els.removeWithData.checked = false;
     els.removeModal.classList.remove('hidden');
     els.removeCancelBtn.focus();
 }
 
 function closeRemoveModal() {
-    state.pendingRemoveId = null;
+    state.pendingRemoveIds = [];
     els.removeModal.classList.add('hidden');
 }
 
 async function confirmRemove() {
-    const id = state.pendingRemoveId;
-    if (!id) return;
+    const ids = [...state.pendingRemoveIds];
+    if (ids.length === 0) return;
     const removeData = els.removeWithData.checked;
     closeRemoveModal();
 
     try {
-        await api.removeTorrents([id], removeData);
-        showToast(removeData ? 'Removed torrent and deleted files' : 'Removed torrent (files kept)', 'info');
+        await api.removeTorrents(ids, removeData);
+        for (const id of ids) state.selectedIds.delete(id);
+        if (ids.includes(detailsDrawer.getCurrentId())) detailsDrawer.close();
+        showToast(
+            removeData
+                ? `Removed ${ids.length} ${ids.length === 1 ? 'torrent' : 'torrents'} and deleted files`
+                : `Removed ${ids.length} ${ids.length === 1 ? 'torrent' : 'torrents'} (files kept)`,
+            'info'
+        );
         await pollOnce();
     } catch (err) {
-        showToast(`Failed to remove torrent: ${err.message}`, 'danger');
+        showToast(`Failed to remove: ${err.message}`, 'danger');
+    }
+}
+
+function openMoveModal(ids) {
+    state.pendingMoveIds = ids;
+    const first = state.torrents.find((t) => t.id === ids[0]);
+    const currentPath = first ? getTorrentPath(first) : '/downloads';
+    els.moveModalDesc.textContent =
+        ids.length === 1
+            ? `Move "${first ? first.name : ids[0]}" to a new folder:`
+            : `Move ${ids.length} selected torrents to a new folder:`;
+    els.moveDestInput.value = currentPath;
+
+    const paths = getKnownPaths(currentPath);
+    els.moveQuickChips.innerHTML = paths
+        .map((p) => `<button type="button" class="chip chip-neutral" data-move-chip="${escapeHtml(p)}">${escapeHtml(p)}</button>`)
+        .join('');
+
+    els.moveModal.classList.remove('hidden');
+    els.moveDestInput.focus();
+    els.moveDestInput.select();
+}
+
+function closeMoveModal() {
+    state.pendingMoveIds = [];
+    els.moveModal.classList.add('hidden');
+}
+
+async function confirmMove() {
+    const ids = [...state.pendingMoveIds];
+    const dest = els.moveDestInput.value.trim();
+    if (ids.length === 0 || !dest) return;
+    closeMoveModal();
+
+    try {
+        await api.moveStorage(ids, dest);
+        showToast(`Moving ${ids.length} ${ids.length === 1 ? 'torrent' : 'torrents'} to ${dest}`, 'success');
+        await pollOnce();
+    } catch (err) {
+        showToast(`Move failed: ${err.message}`, 'danger');
     }
 }
 
@@ -575,11 +916,13 @@ els.hostsList.addEventListener('click', async (e) => {
 
 async function handleLogout() {
     stopPolling();
+    detailsDrawer.close();
     try {
         await api.logout();
     } catch (_) {}
     state.torrents = [];
     state.speedHistory = [];
+    state.selectedIds.clear();
     showScreen('login');
     els.loginPassword.focus();
 }
@@ -595,26 +938,155 @@ els.navTabs.forEach((tab) => {
     tab.addEventListener('click', () => setView(tab.dataset.view));
 });
 
+// Search box (automatically switches to Torrents view while typing)
+els.searchInput.addEventListener('input', () => {
+    state.search = els.searchInput.value;
+    els.searchClear.classList.toggle('hidden', !state.search);
+    if (state.search && state.view !== 'torrents') {
+        setView('torrents');
+    } else {
+        renderTorrentList();
+    }
+});
+
+els.searchClear.addEventListener('click', () => {
+    state.search = '';
+    els.searchInput.value = '';
+    els.searchClear.classList.add('hidden');
+    renderTorrentList();
+});
+
+els.clearFiltersBtn.addEventListener('click', () => {
+    state.search = '';
+    state.filterStatus = 'all';
+    state.filterLabel = '';
+    state.filterTracker = '';
+    els.searchInput.value = '';
+    els.searchClear.classList.add('hidden');
+    renderActiveView();
+});
+
 els.sortSelect.addEventListener('change', () => {
     state.sort = els.sortSelect.value;
     saveStorage(SORT_KEY, state.sort);
     renderTorrentList();
 });
 
-// Delegated actions for both Dashboard & Torrent List
+els.selectAllCheckbox.addEventListener('change', () => {
+    const visible = getFilteredTorrents();
+    if (els.selectAllCheckbox.checked) {
+        for (const t of visible) state.selectedIds.add(t.id);
+    } else {
+        for (const t of visible) state.selectedIds.delete(t.id);
+    }
+    renderTorrentList();
+});
+
+els.bulkClearBtn.addEventListener('click', () => {
+    state.selectedIds.clear();
+    renderTorrentList();
+});
+
+els.bulkBar.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-bulk]');
+    if (btn) handleBulkAction(btn.dataset.bulk);
+});
+
+els.bulkLabelSelect.addEventListener('change', async () => {
+    const val = els.bulkLabelSelect.value;
+    if (val === '__prompt__') return;
+    const ids = [...state.selectedIds];
+    els.bulkLabelSelect.value = '__prompt__';
+    if (ids.length === 0) return;
+
+    try {
+        await Promise.all(ids.map((id) => api.labelSetTorrent(id, val)));
+        showToast(val ? `Applied label "${val}" to ${ids.length} torrents` : `Cleared label on ${ids.length} torrents`, 'success');
+        await pollOnce();
+    } catch (err) {
+        showToast(`Label failed: ${err.message}`, 'danger');
+    }
+});
+
+els.addTorrentBtn.addEventListener('click', () => addModal.open('file'));
+els.settingsBtn.addEventListener('click', () => settingsModal.open('downloads'));
+els.shortcutsBtn.addEventListener('click', () => els.shortcutsModal.classList.remove('hidden'));
+els.shortcutsModalClose.addEventListener('click', () => els.shortcutsModal.classList.add('hidden'));
+els.shortcutsModal.addEventListener('click', (e) => {
+    if (e.target === els.shortcutsModal) els.shortcutsModal.classList.add('hidden');
+});
+
+// Delegated clicks across Dashboard, Sidebar, and Torrent List
 document.addEventListener('click', (e) => {
+    const checkbox = e.target.closest('.torrent-checkbox');
+    if (checkbox) {
+        const id = checkbox.dataset.selectId;
+        if (checkbox.checked) state.selectedIds.add(id);
+        else state.selectedIds.delete(id);
+        renderTorrentList();
+        return;
+    }
+
     const actionBtn = e.target.closest('[data-action][data-id]');
     if (actionBtn) {
         handleTorrentAction(actionBtn.dataset.action, actionBtn.dataset.id);
         return;
     }
 
+    const detailsTrigger = e.target.closest('[data-open-details]');
+    if (detailsTrigger) {
+        const id = detailsTrigger.dataset.openDetails;
+        detailsDrawer.open(id);
+        renderTorrentList();
+        return;
+    }
+
+    const statusBtn = e.target.closest('[data-filter-status]');
+    if (statusBtn) {
+        state.filterStatus = statusBtn.dataset.filterStatus;
+        renderActiveView();
+        return;
+    }
+
+    const labelBtn = e.target.closest('[data-filter-label]');
+    if (labelBtn) {
+        state.filterLabel = labelBtn.dataset.filterLabel;
+        renderActiveView();
+        return;
+    }
+
+    const trackerBtn = e.target.closest('[data-filter-tracker]');
+    if (trackerBtn) {
+        state.filterTracker = trackerBtn.dataset.filterTracker;
+        renderActiveView();
+        return;
+    }
+
     const gotoBtn = e.target.closest('[data-goto-torrents]');
     if (gotoBtn) {
+        state.filterStatus = gotoBtn.dataset.gotoTorrents || 'all';
+        state.filterLabel = '';
+        state.filterTracker = '';
         setView('torrents');
+        return;
+    }
+
+    const gotoLabelBtn = e.target.closest('[data-goto-label]');
+    if (gotoLabelBtn) {
+        state.filterStatus = 'all';
+        state.filterLabel = gotoLabelBtn.dataset.gotoLabel;
+        state.filterTracker = '';
+        setView('torrents');
+        return;
+    }
+
+    const moveChip = e.target.closest('[data-move-chip]');
+    if (moveChip) {
+        els.moveDestInput.value = moveChip.dataset.moveChip;
     }
 });
 
+// Remove & Move modal controls
 els.removeModalClose.addEventListener('click', closeRemoveModal);
 els.removeCancelBtn.addEventListener('click', closeRemoveModal);
 els.removeConfirmBtn.addEventListener('click', confirmRemove);
@@ -622,9 +1094,72 @@ els.removeModal.addEventListener('click', (e) => {
     if (e.target === els.removeModal) closeRemoveModal();
 });
 
+els.moveModalClose.addEventListener('click', closeMoveModal);
+els.moveCancelBtn.addEventListener('click', closeMoveModal);
+els.moveConfirmBtn.addEventListener('click', confirmMove);
+els.moveModal.addEventListener('click', (e) => {
+    if (e.target === els.moveModal) closeMoveModal();
+});
+
+// Global Keyboard Shortcuts (Step 2)
 document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !els.removeModal.classList.contains('hidden')) {
-        closeRemoveModal();
+    const tag = (e.target?.tagName || '').toLowerCase();
+    const typing = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable;
+
+    if (e.key === 'Escape') {
+        if (!els.removeModal.classList.contains('hidden')) return closeRemoveModal();
+        if (!els.moveModal.classList.contains('hidden')) return closeMoveModal();
+        if (!els.shortcutsModal.classList.contains('hidden')) return els.shortcutsModal.classList.add('hidden');
+        if (addModal.isOpen()) return addModal.close();
+        if (settingsModal.isOpen()) return settingsModal.close();
+        if (detailsDrawer.getCurrentId()) {
+            detailsDrawer.close();
+            renderTorrentList();
+            return;
+        }
+        if (state.selectedIds.size > 0) {
+            state.selectedIds.clear();
+            renderTorrentList();
+        }
+        return;
+    }
+
+    if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (els.appShell.classList.contains('hidden')) return;
+    if (
+        addModal.isOpen() ||
+        settingsModal.isOpen() ||
+        !els.removeModal.classList.contains('hidden') ||
+        !els.moveModal.classList.contains('hidden')
+    ) {
+        return;
+    }
+
+    if (e.key === '/') {
+        e.preventDefault();
+        els.searchInput.focus();
+        els.searchInput.select();
+    } else if (e.key === '1') {
+        setView('dashboard');
+    } else if (e.key === '2') {
+        setView('torrents');
+    } else if (e.key === 'a') {
+        e.preventDefault();
+        addModal.open('file');
+    } else if (e.key === 's') {
+        e.preventDefault();
+        settingsModal.open('downloads');
+    } else if (e.key === '?') {
+        e.preventDefault();
+        els.shortcutsModal.classList.toggle('hidden');
+    } else if (e.key === ' ' && state.selectedIds.size > 0) {
+        e.preventDefault();
+        const selected = state.torrents.filter((t) => state.selectedIds.has(t.id));
+        const anyPaused = selected.some((t) => normalizeState(t.state).key === 'paused');
+        handleBulkAction(anyPaused ? 'resume' : 'pause');
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && state.selectedIds.size > 0) {
+        e.preventDefault();
+        openRemoveModal([...state.selectedIds]);
     }
 });
 

@@ -63,6 +63,22 @@ export function formatRelativeTime(unixSec) {
     return new Date(unixSec * 1000).toLocaleDateString();
 }
 
+export function formatDateTime(unixSec) {
+    if (!unixSec || unixSec <= 0) return '—';
+    return new Date(unixSec * 1000).toLocaleString();
+}
+
+export function formatDuration(seconds) {
+    if (!seconds || seconds <= 0) return '0s';
+    const d = Math.floor(seconds / 86400);
+    const h = Math.floor((seconds % 86400) / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m`;
+    return `${Math.floor(seconds)}s`;
+}
+
 export function normalizeState(state) {
     const s = (state || '').toLowerCase();
     if (s === 'downloading') return { key: 'downloading', label: 'Downloading', tone: 'accent' };

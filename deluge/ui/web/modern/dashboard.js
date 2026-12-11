@@ -304,8 +304,9 @@ export function renderDashboard(container, state) {
                                ${sortedLabels
                                    .map(([label, count]) => {
                                        const pct = torrents.length > 0 ? (count / torrents.length) * 100 : 0;
+                                       const filterVal = label === 'Unlabeled' ? '__unlabeled__' : label;
                                        return `
-                                       <div class="label-bar-row">
+                                       <button type="button" class="label-bar-row label-bar-btn" data-goto-label="${escapeHtml(filterVal)}">
                                            <div class="label-bar-head">
                                                <span class="label-name">${escapeHtml(label)}</span>
                                                <span class="muted tabular">${count}</span>
@@ -313,7 +314,7 @@ export function renderDashboard(container, state) {
                                            <div class="progress-track progress-xs">
                                                <div class="progress-fill tone-accent" style="width: ${pct.toFixed(1)}%"></div>
                                            </div>
-                                       </div>`;
+                                       </button>`;
                                    })
                                    .join('')}
                            </div>`
