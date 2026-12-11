@@ -1,0 +1,38 @@
+# Git & VCS
+.git
+.gitignore
+.gitattributes
+.github
+
+# Python caches & build outputs
+__pycache__
+*.py[cod]
+*$py.class
+*.egg-info
+.eggs
+build
+dist
+.venv
+venv
+.tox
+.pytest_cache
+_pytest_temp
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+deluge/plugins/*.egg
+
+# Platform packaging not needed for Linux container
+packaging/win
+packaging/osx
+packaging/systemd
+
+# Docs build outputs (keep docs/man for setup.py data_files)
+docs/build
+docs/source
+
+# Docker compose / local configs
+docker/docker-compose.yml
+docker/README.md
+*.log

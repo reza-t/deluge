@@ -1,0 +1,21 @@
+services:
+  deluge:
+    image: ghcr.io/reza-t/deluge:latest
+    container_name: deluge
+    restart: unless-stopped
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - UMASK=022
+      - TZ=Etc/UTC
+      - DELUGE_LOGLEVEL=error
+      # - DELUGE_WEB_PORT=8112
+    ports:
+      - "8112:8112"       # Web UI
+      - "6881:6881"       # BitTorrent P2P (TCP)
+      - "6881:6881/udp"   # BitTorrent P2P (UDP / DHT / uTP)
+      - "58846:58846"     # deluged RPC daemon (optional, for thin clients)
+    volumes:
+      - ./config:/config
+      - ./downloads:/downloads
+    stop_grace_period: 30s
