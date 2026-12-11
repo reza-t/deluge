@@ -508,6 +508,17 @@ class ClassicUI(resource.Resource):
         return self._top_level.render_classic(request)
 
 
+class ModernStatic(static.File):
+    """Serves Modern UI static assets with revalidation so image updates take effect immediately."""
+
+    def createSimilarFile(self, path):  # NOQA: N802
+        return ModernStatic(path, self.defaultType, self.ignoredExts, self.registry)
+
+    def render_GET(self, request):  # NOQA: N802
+        request.setHeader(b'cache-control', b'no-cache')
+        return super().render_GET(request)
+
+
 class TopLevel(resource.Resource):
     __stylesheets = [
         'css/ext-all-notheme.css',
@@ -590,7 +601,7 @@ class TopLevel(resource.Resource):
         self.putChild(b'tracker', Tracker())
         self.putChild(b'classic', ClassicUI(self))
         if os.path.isdir(rpath('modern')):
-            self.putChild(b'modern', static.File(rpath('modern')))
+            self.putChild(b'modern', ModernStatic(rpath('modern')))
 
     @property
     def stylesheets(self):

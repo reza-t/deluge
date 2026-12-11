@@ -1635,14 +1635,26 @@ html, body {
     box-shadow: var(--shadow-md);
 }
 
-/* Details Drawer */
+/* Details Slide-Over Drawer */
+
+.drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    background: rgba(6, 10, 18, 0.45);
+    backdrop-filter: blur(2px);
+    display: flex;
+    justify-content: flex-end;
+}
 
 .details-drawer {
-    margin-top: 8px;
+    width: min(680px, 94vw);
+    height: 100vh;
     background: var(--surface);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-lg);
+    border-left: 1px solid var(--border-strong);
     box-shadow: var(--shadow-md);
+    display: flex;
+    flex-direction: column;
     overflow: hidden;
 }
 
@@ -1652,9 +1664,10 @@ html, body {
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 12px;
-    padding: 14px 18px;
+    padding: 16px 20px;
     border-bottom: 1px solid var(--border);
     background: var(--surface-subtle);
+    flex-shrink: 0;
 }
 
 .drawer-title-group {
@@ -1684,6 +1697,7 @@ html, body {
     padding: 0 16px;
     border-bottom: 1px solid var(--border);
     overflow-x: auto;
+    flex-shrink: 0;
 }
 
 .drawer-tab {
@@ -1706,8 +1720,8 @@ html, body {
 }
 
 .drawer-body {
-    padding: 16px 18px;
-    max-height: 420px;
+    padding: 18px 20px;
+    flex: 1;
     overflow-y: auto;
 }
 

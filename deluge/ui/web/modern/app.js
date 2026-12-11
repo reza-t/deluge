@@ -164,6 +164,7 @@ const getLabels = () => state.labels;
 /* ---------- Feature Controllers ---------- */
 
 const detailsDrawer = createDetailsDrawer({
+    getCachedTorrent: (id) => state.torrents.find((t) => t.id === id),
     onAction: (action, id) => handleTorrentAction(action, id),
     onOpenMove: (ids) => openMoveModal(ids),
     onRefresh: () => pollOnce(),

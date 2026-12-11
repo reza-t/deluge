@@ -50,17 +50,20 @@ function flattenFileEntries(node, prefix = '') {
     return rows;
 }
 
-export function createDetailsDrawer({ onAction, onOpenMove, onRefresh, showToast }) {
+export function createDetailsDrawer({ getCachedTorrent, onAction, onOpenMove, onRefresh, showToast }) {
+    const backdrop = document.getElementById('details-drawer-backdrop');
     const drawer = document.getElementById('details-drawer');
     let currentId = null;
     let activeTab = 'overview';
     let detailData = null;
     let filesData = null;
     let loading = false;
+    let loadError = null;
 
     async function loadDetails(silent = false) {
         if (!currentId) return;
-        if (!silent) {
+        loadError = null;
+        if (!silent && !detailData) {
             loading = true;
             render();
         }
@@ -79,22 +82,37 @@ export function createDetailsDrawer({ onAction, onOpenMove, onRefresh, showToast
             render();
         } catch (err) {
             loading = false;
-            if (!silent) showToast(`Could not load details: ${err.message}`, 'danger');
+            loadError = err.message || 'Could not load torrent details';
+            render();
+            if (!silent) showToast(`Could not load details: ${loadError}`, 'danger');
         }
     }
 
     function render() {
         if (!currentId) {
-            drawer.classList.add('hidden');
+            backdrop.classList.add('hidden');
             return;
         }
-        drawer.classList.remove('hidden');
+        backdrop.classList.remove('hidden');
 
-        if (loading || !detailData) {
+        if ((loading || !detailData) && !loadError) {
             drawer.innerHTML = `
                 <div class="drawer-header">
                     <div class="drawer-title">Loading torrent details…</div>
                     <button type="button" class="icon-btn" id="drawer-close" aria-label="Close details">✕</button>
+                </div>`;
+            drawer.querySelector('#drawer-close').addEventListener('click', close);
+            return;
+        }
+
+        if (loadError && !detailData) {
+            drawer.innerHTML = `
+                <div class="drawer-header">
+                    <div class="drawer-title">Torrent Details</div>
+                    <button type="button" class="icon-btn" id="drawer-close" aria-label="Close details">✕</button>
+                </div>
+                <div class="drawer-body">
+                    <div class="inline-error">${escapeHtml(loadError)}</div>
                 </div>`;
             drawer.querySelector('#drawer-close').addEventListener('click', close);
             return;
@@ -477,9 +495,12 @@ export function createDetailsDrawer({ onAction, onOpenMove, onRefresh, showToast
     async function open(torrentId) {
         if (currentId !== torrentId) {
             currentId = torrentId;
-            detailData = null;
+            const cached = getCachedTorrent ? getCachedTorrent(torrentId) : null;
+            detailData = cached ? { ...cached } : null;
             filesData = null;
+            loadError = null;
         }
+        render();
         await loadDetails(false);
     }
 
@@ -487,9 +508,14 @@ export function createDetailsDrawer({ onAction, onOpenMove, onRefresh, showToast
         currentId = null;
         detailData = null;
         filesData = null;
-        drawer.classList.add('hidden');
+        loadError = null;
+        backdrop.classList.add('hidden');
         document.querySelectorAll('.torrent-card.active').forEach((c) => c.classList.remove('active'));
     }
+
+    backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) close();
+    });
 
     function refreshIfOpen() {
         // Don't clobber the Options form while the user is editing inputs

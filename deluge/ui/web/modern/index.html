@@ -190,9 +190,6 @@
                         </div>
 
                         <div id="torrent-list" class="torrent-list"></div>
-
-                        <!-- Details Drawer (Step 4) -->
-                        <section id="details-drawer" class="details-drawer hidden" aria-label="Torrent Details"></section>
                     </div>
                 </div>
             </section>
@@ -235,6 +232,11 @@
             <h2>Drop .torrent files to add</h2>
             <p class="muted">You'll be able to pick the destination folder and label next</p>
         </div>
+    </div>
+
+    <!-- Details Slide-Over Drawer (Step 4) -->
+    <div id="details-drawer-backdrop" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-label="Torrent Details">
+        <aside id="details-drawer" class="details-drawer"></aside>
     </div>
 
     <!-- Add Torrent Modal (Step 3) -->
