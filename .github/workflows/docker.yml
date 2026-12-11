@@ -121,7 +121,7 @@ jobs:
           cleanup() {
             docker logs deluge-smoke || true
             docker rm -f deluge-smoke >/dev/null 2>&1 || true
-            rm -rf "$TMP_DIR"
+            sudo rm -rf "$TMP_DIR"
           }
           trap cleanup EXIT
 
